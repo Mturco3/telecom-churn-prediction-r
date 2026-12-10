@@ -21,8 +21,13 @@ library(dplyr)
 library(xgboost)
 library(doParallel)
 
-# Importing Dataset
-Data = read.csv2(here::here("data", "raw", "TelecomChurn.csv"), 
+# Importing Dataset (built once from the two Kaggle files if the combined file is missing)
+churn_file = here::here("data", "raw", "TelecomChurn.csv")
+if (!file.exists(churn_file)) {
+  churn_parts = lapply(here::here("data", "raw", c("churn-bigml-80.csv", "churn-bigml-20.csv")), readLines)
+  writeLines(c(churn_parts[[1]], churn_parts[[2]][-1]), churn_file)
+}
+Data = read.csv2(churn_file,
                  header = T, 
                  sep = ",", 
                  colClasses = "character")
