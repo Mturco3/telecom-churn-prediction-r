@@ -1208,10 +1208,9 @@ We start by training the model.
 ```{r echo=FALSE, warning=FALSE}
 set.seed(1)
 # Train the Lasso regression model on the oversampled data
-X_train_oversample = train_data_scaled_oversample
-Y_train_oversample = as.numeric(X_train_oversample$Churn)
-X_train_oversample$Churn = NULL
-fit_oversample = glmnet(as.matrix(X_train_oversample), Y_train_oversample, alpha = 1, lambda = seq(0, 0.15, length = 30))
+X_train_oversample = model.matrix(Churn ~ ., data = train_data_scaled_oversample)[, -1]
+Y_train_oversample = train_data_scaled_oversample$Churn
+fit_oversample = glmnet(X_train_oversample, Y_train_oversample, family = "binomial", alpha = 1, lambda = seq(0, 0.15, length = 30))
 
 ```
 
@@ -1219,15 +1218,16 @@ Afterwards, we consider the relation between the coefficients and the parameter 
 ```{r echo=FALSE, warning=FALSE}
 set.seed(1)
 # Plot coefficient values against the (log-)lambda sequence
-predictor_names_oversample = colnames(as.matrix(X_train_oversample))
-colors = c("black", "blue", "red", "yellow", "green", "orange", "purple", "deepskyblue",
-           "grey", "#3D0C02", "violet", "#9EFD38", "#3B7A57", 	"#841B2D")
-plot(fit_oversample, xvar = "lambda", label = TRUE, col = colors)
+predictor_names_oversample = colnames(X_train_oversample)
+colors = hcl.colors(length(predictor_names_oversample), "Dark 3")
+positive_lambda = fit_oversample$lambda > 0
+matplot(log(fit_oversample$lambda[positive_lambda]), t(as.matrix(fit_oversample$beta)[, positive_lambda]),
+        type = "l", lty = 1, col = colors, xlab = "Log Lambda", ylab = "Coefficients")
 legend("topright", legend = predictor_names_oversample, col = colors, lty = 1, cex = 0.5, text.width = 1.2)
 
 ```
 
-This plot shows how the coefficients of different features in a Lasso regression model change as the regularization parameter increases (left on the x-axis). As it increases, the coefficients shrink toward zero, demonstrating Lasso's feature selection capability. Features with coefficients that remain large even at higher values are considered to be more important, while those that quickly shrink to zero are less important. An interesting result is that the predictor that is shrinked only at higher values is "total international minutes".
+This plot shows how the coefficients of different features in a Lasso regression model change as the regularization parameter increases (left on the x-axis). As it increases, the coefficients shrink toward zero, demonstrating Lasso's feature selection capability. Features with coefficients that remain large even at higher values are considered to be more important, while those that quickly shrink to zero are less important. An interesting result is that the predictor that is shrunk to zero last is International plan, followed by Customer service calls and Total day minutes, which confirms the findings of the EDA and of the feature selection. Voice mail plan also keeps a large negative coefficient until lambda is around 0.07.
 
 
 After the preliminary analysis, we perform the crucial step of hyperparameter tuning to identify, with cross validation, an estimate for the best value for lamda. Since the validation folds keep the original class imbalance, we select lambda with Cohen's Kappa, which corrects accuracy for the agreement expected by chance; with plain accuracy, the tuning would favour models that predict almost only non-churners.
@@ -1281,13 +1281,13 @@ As we have done before, we firstly train the model to have an overview of the re
 set.seed(1)
 ridge_fit_oversample = glmnet(x = X_train_oversample,
                               y = Y_train_oversample,
+                              family = "binomial",
                               alpha = 0)
 ```
 
 ```{r echo=FALSE}
-plot(ridge_fit_oversample,
-     label = F, 
-     xvar = "lambda", col = colors)
+matplot(log(ridge_fit_oversample$lambda), t(as.matrix(ridge_fit_oversample$beta)),
+        type = "l", lty = 1, col = colors, xlab = "Log Lambda", ylab = "Coefficients")
 legend("topright", legend = predictor_names_oversample, col = colors, lty = 1, cex = 0.5, text.width = 1.2)
 
 ```
@@ -1489,13 +1489,13 @@ for (i in 1:nrow(sampled_grid)) {
     nodesize = params$node_size,
     importance = TRUE
   )
-  # Calculate the mean error rate
-  mean_err_rate = mean(rf_model$err.rate[, 1])
-  print(mean_err_rate)
+  # OOB error of the full forest (last tree)
+  oob_err_rate = rf_model$err.rate[params$n_tree, 1]
+  print(oob_err_rate)
   
   # Appending the results in the dataframe
   results_random_forest_tuning = rbind(results_random_forest_tuning,
-                                       cbind(params, mean_err_rate))
+                                       cbind(params, oob_err_rate))
 }
 
 ```
@@ -1504,7 +1504,7 @@ for (i in 1:nrow(sampled_grid)) {
 
 # Find the best parameters
 best_parameters_random_forest = results_random_forest_tuning %>%
-  filter(mean_err_rate == min(mean_err_rate))
+  filter(oob_err_rate == min(oob_err_rate))
 
 kable(best_parameters_random_forest, caption = "Best Parameters for Random Forest")
 
@@ -1547,10 +1547,10 @@ Since XGBoost requires numerical input and cannot directly handle categorical va
 ```{r warning=FALSE, include=FALSE}
 
 # Create dummy variables for the data
-X_train_oversample_dummy = dummyVars(Churn ~ .
-                                     , data = train_data_oversample) %>% predict(train_data_oversample)
+dummy_encoder = dummyVars(Churn ~ ., data = train_data_oversample)
+X_train_oversample_dummy = predict(dummy_encoder, train_data_oversample)
 Y_train_oversample_dummy = train_data_oversample$Churn %>% as.numeric(.) - 1
-X_test_oversample_dummy = dummyVars(Churn ~ ., data = test_data) %>% predict(test_data)
+X_test_oversample_dummy = predict(dummy_encoder, test_data)
 Y_test_oversample_dummy = test_data$Churn %>% as.numeric(.) - 1
 
 ```
@@ -1578,7 +1578,7 @@ train_errors = model_xg$evaluation_log$train_error
 val_errors = numeric(50)
 
 for (j in 1:50) {
-  pred_j = ifelse(predict(model_xg, X_test_oversample_dummy)> 0.5, 1, 0)
+  pred_j = ifelse(predict(model_xg, X_test_oversample_dummy, iterationrange = c(1, j + 1)) > 0.5, 1, 0)
   val_errors[j] <- mean(pred_j != Y_test_oversample_dummy)
 }
 
@@ -1598,7 +1598,7 @@ confusion_matrix_xg = table(predictions_xg, test_data$Churn)
 
 ```
 
-The plot shows that as the number of trees increases, the training error consistently decreases, approaching zero, indicating that the model fits the training data very well. However, the test error stabilizes at a low value early on and remains relatively constant, suggesting that additional trees do not significantly improve the model's performance on the test data. This indicates that the model generalizes well without overfitting, as there is a minimal gap between the training and test errors after a certain number of trees.
+The plot shows that as the number of trees increases, the training error consistently decreases, approaching zero, indicating that the model fits the training data very well. However, the test error stabilizes at a low value early on and remains relatively constant, suggesting that additional trees do not significantly improve the model's performance on the test data. This indicates that the model generalizes well without overfitting, as the gap between the training and test errors stays small (about 0.03) after a certain number of trees.
 
 We then proceed with the process of hyperparameter tuning using cross validation, selecting the parameters with Kappa and oversampling only inside the training folds, as done for Lasso and Ridge. Since tasks like cross-validation can be paralized, in order to speed up computations, we created a cluster of 5 worker nodes with the library doParallel.
 
@@ -1691,7 +1691,7 @@ grid.arrange(rf_plot, xg_plot, xg_cv_plot, ncol = 3, top = textGrob("Confusion M
 
 ```
 
-The initial belief that non-linear models would perform better is confirmed. The tree-based methods present similar confusion matrices, balancing sensitivity and specificity: indeed, the number of true positives is significantly higher than in the previous cases without any tradeoff in overall accuracy. Furthermore, the models excel at classifying the negative class, with very few misclassifications. The balanced Random Forest identifies the highest number of churners (99 out of 114), at the cost of more false positives (26).
+The initial belief that non-linear models would perform better is confirmed. The tree-based methods present similar confusion matrices, balancing sensitivity and specificity: indeed, the number of true positives is significantly higher than in the previous cases without any tradeoff in overall accuracy. Furthermore, the models excel at classifying the negative class, with very few misclassifications. The balanced Random Forest identifies the highest number of churners (100 out of 114), at the cost of more false positives (27).
 
 A peculiar result is that the untuned model seems to perform better than the tuned model. However, since the difference between the two is only five observations, this is likely due to the way the test and train sets were split. It would be inaccurate to conclude definitively that the untuned model is better, but also that this result is purely by chance. Indeed, it is possible that better hyperparameter tuning (requiring higher computational power) is needed or that the cross-validation error did not provide an accurate estimate of the test error.
 
@@ -1746,7 +1746,7 @@ metrics_combined = round(metrics_combined, 4)
 kable(metrics_combined)
 
 ```
-Considering our initial goal of minimizing false negatives, the best model appears to be the balanced Random Forest, which has the highest recall (0.868), while the XGBOOST with default parameters has the highest accuracy and F1 score. However, the differences between the tree-based models are small and should not be overinterpreted, because the results on the test set can be heavily influenced by the specific nature of the observations, and changing the random seed could lead to different outcomes. Nonetheless, hyperparameter tuning remains a crucial technique that must be applied to tailor the model to the specific problem we are addressing.
+Considering our initial goal of minimizing false negatives, the best model appears to be the balanced Random Forest, which has the highest recall (0.877), while the XGBOOST with default parameters has the highest accuracy and F1 score. However, the differences between the tree-based models are small and should not be overinterpreted, because the results on the test set can be heavily influenced by the specific nature of the observations, and changing the random seed could lead to different outcomes. Nonetheless, hyperparameter tuning remains a crucial technique that must be applied to tailor the model to the specific problem we are addressing.
 
 Overall, we are satisfied with the performance of the non-linear methods, as evidenced by their balanced sensitivity and specificity. The high overall accuracy is further supported by elevated F1 scores, which require both high recall (sensitivity) and precision. These metrics demonstrate that our models are not only accurate but also effective at identifying true positives and minimizing false positives, making them robust choices for predicting customer churn.
 
@@ -1985,7 +1985,7 @@ fviz_cluster(kmeans_result, data = clustering_data_scaled, geom = "point", ellip
 
 ```
 
-The cluster plot shows the results of K-means clustering, displaying the distribution of data points across nine distinct clusters. The two dimensions, Dim1 and Dim2, are principal components derived from the original features, explaining 63% and 33.3% of the variance, respectively. We can see that the clusters are well-separated, indicating that the K-means algorithm has effectively partitioned the data into distinct groups.
+The cluster plot shows the results of K-means clustering, displaying the distribution of data points across three distinct clusters. The two dimensions, Dim1 and Dim2, are principal components derived from the original features, explaining 63% and 33.3% of the variance, respectively. We can see that the clusters are well-separated, indicating that the K-means algorithm has effectively partitioned the data into distinct groups.
 
 #### Hierarchical Clustering
 
