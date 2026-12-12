@@ -633,7 +633,7 @@ print(prop.table(table(test_data$Churn)))
 
 ```
 
-To address the unbalanced dataset, we created a training set using oversampling. Oversampling is important as it provides the model with enough examples of the minority class, helping it learn the characteristics of both classes more accurately. This improves the model's ability to predict minority class instances, which is crucial in our analysis since predicting customer churn is a key objective for Telecom.
+To address the unbalanced dataset, we created a training set using oversampling. Oversampling is important as it provides the model with enough examples of the minority class, helping it learn the characteristics of both classes more accurately. This improves the model's ability to predict minority class instances, which is crucial in our analysis since predicting customer churn is a key objective for Telecom. For the models tuned with cross-validation (Lasso, Ridge and XGBOOST), the oversampling is instead applied only inside each training fold, so that duplicated customers never appear in the validation folds; the tuned Random Forest uses a balanced bootstrap sample for each tree instead (see the Random Forest section).
 
 We also attempted undersampling, as suggested in the R reference script of the project. However, the results were quite poor due to the reduced number of data points available for training, which limited the model's learning capability. Consequently, we did not report our findings using this technique.
 
@@ -1230,43 +1230,43 @@ legend("topright", legend = predictor_names_oversample, col = colors, lty = 1, c
 This plot shows how the coefficients of different features in a Lasso regression model change as the regularization parameter increases (left on the x-axis). As it increases, the coefficients shrink toward zero, demonstrating Lasso's feature selection capability. Features with coefficients that remain large even at higher values are considered to be more important, while those that quickly shrink to zero are less important. An interesting result is that the predictor that is shrinked only at higher values is "total international minutes".
 
 
-After the preliminary analysis, we perform the crucial step of hyperparameter tuning to identify, with cross validation, an estimate for the best value for lamda.
+After the preliminary analysis, we perform the crucial step of hyperparameter tuning to identify, with cross validation, an estimate for the best value for lamda. Since the validation folds keep the original class imbalance, we select lambda with Cohen's Kappa, which corrects accuracy for the agreement expected by chance; with plain accuracy, the tuning would favour models that predict almost only non-churners.
 
 ```{r}
 set.seed(1)
-# Train the Lasso regression model on the oversampled data with tuning
+# Train the Lasso regression model with tuning, oversampling only inside each CV training fold
 model_lasso_oversample = train(Churn ~ ., 
-                               data = train_data_scaled_oversample, 
+                               data = train_data_scaled, 
                                method = "glmnet", 
-                               metric = "Accuracy", 
-                               trControl = trainControl(method = "cv", number = 10), 
+                               metric = "Kappa", 
+                               trControl = trainControl(method = "cv", number = 10, sampling = "up"), 
                                tuneGrid = expand.grid(alpha = 1, lambda = seq(0, 0.15, length = 30)))
 
 
 ```
 
 ```{r echo=FALSE}
-# Plot accuracy values against the lambda sequence
+# Plot Kappa values against the lambda sequence
 plot(model_lasso_oversample,
      label = TRUE, 
      xvar = "lambda")
 
-# Retrieve the maximum accuracy and best tuning parameters 
+# Retrieve the maximum Kappa and best tuning parameters 
 # achieved during cross-validation
-best_accuracy_lasso_oversample = max(model_lasso_oversample$results$Accuracy)
+best_kappa_lasso_oversample = max(model_lasso_oversample$results$Kappa)
 best_parameters_lasso_oversample = model_lasso_oversample$bestTune$lambda
-cat("The highest value of accuracy:", best_accuracy_lasso_oversample, "is obtained with lambda =", best_parameters_lasso_oversample, "\n")
+cat("The highest value of Kappa:", best_kappa_lasso_oversample, "is obtained with lambda =", best_parameters_lasso_oversample, "\n")
 
 ```
 
-The best accuracy is obtained without a regularization parameter: in follows that the model built is a simple linear regression model. As the parameter continues to increase beyond 0.05, the accuracy starts to decline more steeply, indicating that the model is becoming overly regularized. This excessive penalization of the coefficients leads to underfitting, where the model is too simple to capture the underlying patterns in the data. The conclusion is similar with the one obtained with AIC and BIC: in order to have a satisfying prediction performance then each feature must be included in the model.
+The best Kappa is obtained without a regularization parameter: it follows that the model built is a simple logistic regression model. As the parameter increases, the Kappa slowly declines, and beyond 0.12 it drops steeply, indicating that the model is becoming overly regularized. This excessive penalization of the coefficients leads to underfitting, where the model is too simple to capture the underlying patterns in the data. The conclusion is similar with the one obtained with AIC and BIC: in order to have a satisfying prediction performance then each feature must be included in the model.
 
 ```{r include=FALSE}
 
 # Computing and storing predictions
-probabilities_lasso_oversample = predict(model_lasso_oversample, test_data_scaled_oversample, type = "prob")[, "True"]
+probabilities_lasso_oversample = predict(model_lasso_oversample, test_data_scaled, type = "prob")[, "True"]
 predictions_lasso_oversample = ifelse(probabilities_lasso_oversample > 0.5, "True", "False")
-confusion_matrix_lasso_oversample = table(predictions_lasso_oversample, test_data_scaled_oversample$Churn)
+confusion_matrix_lasso_oversample = table(predictions_lasso_oversample, test_data_scaled$Churn)
 
 ```
 
@@ -1294,16 +1294,16 @@ legend("topright", legend = predictor_names_oversample, col = colors, lty = 1, c
 
 The plot confirms the earlier statement: as the parameter Lambda increases, the coefficients shrink towards zero but never actually reach it, in contrast with what we have previously shown with Lasso. 
 
-We then proceed, as we have done for Lasso regression, to tune the parameters selecting the value with which the model reaches the highest accuracy on the validation set.
+We then proceed, as we have done for Lasso regression, to tune the parameters selecting the value with which the model reaches the highest Kappa on the validation set.
 
 ```{r}
 
 set.seed(1)
 model_ridge_oversample = train(Churn ~ ., 
-                               data = train_data_scaled_oversample, 
+                               data = train_data_scaled, 
                                method = "glmnet", 
-                               metric = "Accuracy", 
-                               trControl = trainControl(method = "cv", number = 10), 
+                               metric = "Kappa", 
+                               trControl = trainControl(method = "cv", number = 10, sampling = "up"), 
                                tuneGrid = expand.grid(alpha = 0, lambda = seq(0, 0.15, length = 30)))
 
 
@@ -1313,18 +1313,18 @@ model_ridge_oversample = train(Churn ~ .,
 
 
 model_ridge_oversample %>% 
-  ggplot(aes(x = lambda, y = Accuracy)) + 
+  ggplot(aes(x = lambda, y = Kappa)) + 
   geom_line() + 
   geom_point() +
-  geom_text(aes(label = sprintf("%.3f", Accuracy)), check_overlap = TRUE, vjust = -0.5, size = 2.5) + 
-  labs(x = TeX("Lambda ($\\lambda$)"), y = "Accuracy", title = "Accuracy vs. Lambda for Ridge Regularization") +
+  geom_text(aes(label = sprintf("%.3f", Kappa)), check_overlap = TRUE, vjust = -0.5, size = 2.5) + 
+  labs(x = TeX("Lambda ($\\lambda$)"), y = "Kappa", title = "Kappa vs. Lambda for Ridge Regularization") +
   theme_minimal() + 
   theme(
     plot.title = element_text(hjust = 0.5, face = "bold")
   )
 
 
-cat("The highest accuracy is:", max(model_ridge_oversample$results$Accuracy),
+cat("The highest Kappa is:", max(model_ridge_oversample$results$Kappa),
     "with parameter lambda =", model_ridge_oversample$bestTune$lambda)
 
 
@@ -1332,10 +1332,10 @@ cat("The highest accuracy is:", max(model_ridge_oversample$results$Accuracy),
 
 ```{r include=FALSE}
 
-probabilities_ridge_oversample = predict(model_ridge_oversample, test_data_scaled_oversample, 
+probabilities_ridge_oversample = predict(model_ridge_oversample, test_data_scaled, 
                                          type = "prob")[,"True"]
 predictions_ridge_oversample = ifelse(probabilities_ridge_oversample > 0.5, "True", "False")
-confusion_matrix_ridge_oversample = table(predictions_ridge_oversample, test_data_scaled_oversample$Churn)
+confusion_matrix_ridge_oversample = table(predictions_ridge_oversample, test_data_scaled$Churn)
 
 ```
 
@@ -1356,7 +1356,7 @@ grid.arrange(lasso_plot, ridge_plot, ncol = 2, top = textGrob("Confusion Matrice
 
 ```
 
-The similarity between the confusion matrices for the penalized approaches (Lasso and Ridge) and the baseline model indicates that the lambda parameter has little impact on the results. In the case of Lasso, the lambda value is almost negligible, and for Ridge, it is particularly small. This confirms that removing and shrinking features does not benefit our analysis. Consequently, these three methods essentially represent the same model, leading us to decide not to report the AUC curves for the penalized approaches. Including them in our final conclusions would be redundant, as the findings would merely reiterate what has already been discussed regarding the baseline model's performance.
+The similarity between the confusion matrices for the penalized approaches (Lasso and Ridge) and the baseline model indicates that the lambda parameter has little impact on the results. In the case of Lasso, the selected lambda is zero, and for Ridge, it is particularly small (0.041). This confirms that removing and shrinking features does not benefit our analysis. Consequently, these three methods essentially represent the same model, leading us to decide not to report the AUC curves for the penalized approaches. Including them in our final conclusions would be redundant, as the findings would merely reiterate what has already been discussed regarding the baseline model's performance.
 
 ```{r echo=FALSE, warning=FALSE, message=FALSE, include = FALSE}
 
@@ -1454,7 +1454,7 @@ We can see that "Total day minutes", "Customer service calls", "Total eve minute
 
 One of the most straightforward drawbacks of random forests is their tendency to overfit the data due to the inherent nature of decision trees, which are particularly prone to overfitting. Although random forests mitigate this issue by increasing model variability, hyperparameter tuning is essential for optimal performance.
 
-In our R reference code, we employed two different strategies to tune the parameters. First, we used a classic approach with the "train" function, specifying a tune grid to test with 5-fold cross-validation. However, this function automatically tunes only the parameter mtry and does not consider other relevant parameters such as the number of trees, maximum number of nodes, and node size. Therefore, we built a grid, randomly sampled combinations, and tested them using the OOB error, which is an accurate estimate of the test error. Since this approach yielded better results, we decided to report it.
+In our R reference code, we employed two different strategies to tune the parameters. First, we used a classic approach with the "train" function, specifying a tune grid to test with 5-fold cross-validation. However, this function automatically tunes only the parameter mtry and does not consider other relevant parameters such as the number of trees, maximum number of nodes, and node size. Therefore, we built a grid, randomly sampled combinations, and tested them using the OOB error, which is an accurate estimate of the test error. To keep the OOB error honest, the tuned forests are trained on the original training set and each tree draws a balanced bootstrap sample (as many non-churners as churners): with the oversampled data, copies of the same churner would end up both in the bootstrap sample and in the out-of-bag observations. Since this approach yielded better results, we decided to report it.
 
 ```{r include=FALSE}
 
@@ -1470,6 +1470,9 @@ hyperparameter_grid <- expand.grid(
 # Sample a smaller grid for random search
 sampled_grid = hyperparameter_grid %>% sample_n(50)
 
+# Balanced random forest: each tree draws n_churn customers per class from the original train data, so the OOB error is not computed on duplicated rows
+n_churn = sum(train_data$Churn == "True")
+
 # Evaluate all combinations
 results_random_forest_tuning = data.frame()
 for (i in 1:nrow(sampled_grid)) {
@@ -1477,7 +1480,9 @@ for (i in 1:nrow(sampled_grid)) {
   print(params)
   rf_model = randomForest(
     Churn ~ .,
-    data = train_data_oversample,
+    data = train_data,
+    strata = train_data$Churn,
+    sampsize = c(n_churn, n_churn),
     ntree = params$n_tree,
     mtry = params$m_try,
     maxnodes = params$max_nodes,
@@ -1512,7 +1517,9 @@ Once we have found our tuned hyperparameters, we use them in order to build the 
 # Train the final model with the best parameters
 final_rf_model <- randomForest(
   Churn ~ .,
-  data = train_data_oversample,
+  data = train_data,
+  strata = train_data$Churn,
+  sampsize = c(n_churn, n_churn),
   ntree = best_parameters_random_forest$n_tree,
   mtry = best_parameters_random_forest$m_try,
   nodesize = best_parameters_random_forest$node_size,
@@ -1593,7 +1600,7 @@ confusion_matrix_xg = table(predictions_xg, test_data$Churn)
 
 The plot shows that as the number of trees increases, the training error consistently decreases, approaching zero, indicating that the model fits the training data very well. However, the test error stabilizes at a low value early on and remains relatively constant, suggesting that additional trees do not significantly improve the model's performance on the test data. This indicates that the model generalizes well without overfitting, as there is a minimal gap between the training and test errors after a certain number of trees.
 
-We then proceed with the process of hyperparameter tuning using cross validation. Since tasks like cross-validation can be paralized, in order to speed up computations, we created a cluster of 5 worker nodes with the library doParallel.
+We then proceed with the process of hyperparameter tuning using cross validation, selecting the parameters with Kappa and oversampling only inside the training folds, as done for Lasso and Ridge. Since tasks like cross-validation can be paralized, in order to speed up computations, we created a cluster of 5 worker nodes with the library doParallel.
 
 ```{r}
 
@@ -1618,7 +1625,8 @@ fitControl = trainControl(
   method = "repeatedcv",
   number = 10,
   repeats = 10,
-  search = "random"
+  search = "random",
+  sampling = "up"
 )
 
 ```
@@ -1627,8 +1635,9 @@ fitControl = trainControl(
 
 set.seed(1)
 model_xg_cv = train(
-  Churn ~ ., data = train_data_oversample, 
+  Churn ~ ., data = train_data, 
   method = "xgbTree", 
+  metric = "Kappa", 
   trControl = fitControl,
   verbose = FALSE, 
   tuneGrid = tune_grid,
@@ -1653,7 +1662,7 @@ kable(best_params_df, caption = "Best Parameters for XGBOOST")
 
 ```
 
-The plot shows that increasing the maximum tree depth significantly improves model accuracy, with depths of 7 and 8 performing the best, achieving over 95% accuracy. The accuracy improves with the number of boosting iterations, plateauing around 60-80 iterations for depths 5 and above, indicating diminishing returns beyond this point. Lower depths (1-3) exhibit significantly lower accuracy, staying below 85%. To optimize performance, it is crucial to tune both the number of boosting iterations and the maximum tree depth, favoring higher depths (but we need to take into account the risk of overfitting).
+The plot shows that increasing the maximum tree depth significantly improves model accuracy, with depths of 6 to 8 performing the best, reaching a cross-validated Kappa of about 0.78. The Kappa improves with the number of boosting iterations, plateauing around 60-80 iterations for depths 5 and above, indicating diminishing returns beyond this point. Lower depths (1-3) exhibit significantly lower Kappa, staying below 0.75. To optimize performance, it is crucial to tune both the number of boosting iterations and the maximum tree depth, favoring higher depths (but we need to take into account the risk of overfitting).
 
 ```{r include=FALSE}
 
@@ -1682,9 +1691,9 @@ grid.arrange(rf_plot, xg_plot, xg_cv_plot, ncol = 3, top = textGrob("Confusion M
 
 ```
 
-The initial belief that non-linear models would perform better is confirmed. The tree-based methods present similar confusion matrices, balancing sensitivity and specificity: indeed, the number of true positives is significantly higher than in the previous cases without any tradeoff in overall accuracy. Furthermore, the models excel at classifying the negative class, with very few misclassifications.
+The initial belief that non-linear models would perform better is confirmed. The tree-based methods present similar confusion matrices, balancing sensitivity and specificity: indeed, the number of true positives is significantly higher than in the previous cases without any tradeoff in overall accuracy. Furthermore, the models excel at classifying the negative class, with very few misclassifications. The balanced Random Forest identifies the highest number of churners (99 out of 114), at the cost of more false positives (26).
 
-A peculiar result is that the untuned model seems to perform better than the tuned model. However, since the difference between the two is only three observations, this is likely due to the way the test and train sets were split. It would be inaccurate to conclude definitively that the untuned model is better, but also that this result is purely by chance. Indeed, it is possible that better hyperparameter tuning (requiring higher computational power) is needed or that the cross-validation error did not provide an accurate estimate of the test error.
+A peculiar result is that the untuned model seems to perform better than the tuned model. However, since the difference between the two is only five observations, this is likely due to the way the test and train sets were split. It would be inaccurate to conclude definitively that the untuned model is better, but also that this result is purely by chance. Indeed, it is possible that better hyperparameter tuning (requiring higher computational power) is needed or that the cross-validation error did not provide an accurate estimate of the test error.
 
 The substantial increase in performance is confirmed also by the AUC metrics:
 
@@ -1737,7 +1746,7 @@ metrics_combined = round(metrics_combined, 4)
 kable(metrics_combined)
 
 ```
-Considering our initial goal of minimizing false negatives, the best model appears to be the XGBOOST with default parameters. However, given the minimal difference in performance, if we were to predict customer churn on unobserved data, we believe the tuned XGBOOST model has the highest probability of delivering the best performance. This is because the results on the test set can be heavily influenced by the specific nature of the observations, and changing the random seed could lead to different outcomes. Nonetheless, hyperparameter tuning remains a crucial technique that must be applied to tailor the model to the specific problem we are addressing.
+Considering our initial goal of minimizing false negatives, the best model appears to be the balanced Random Forest, which has the highest recall (0.868), while the XGBOOST with default parameters has the highest accuracy and F1 score. However, the differences between the tree-based models are small and should not be overinterpreted, because the results on the test set can be heavily influenced by the specific nature of the observations, and changing the random seed could lead to different outcomes. Nonetheless, hyperparameter tuning remains a crucial technique that must be applied to tailor the model to the specific problem we are addressing.
 
 Overall, we are satisfied with the performance of the non-linear methods, as evidenced by their balanced sensitivity and specificity. The high overall accuracy is further supported by elevated F1 scores, which require both high recall (sensitivity) and precision. These metrics demonstrate that our models are not only accurate but also effective at identifying true positives and minimizing false positives, making them robust choices for predicting customer churn.
 
