@@ -1221,9 +1221,11 @@ set.seed(1)
 predictor_names_oversample = colnames(X_train_oversample)
 colors = hcl.colors(length(predictor_names_oversample), "Dark 3")
 positive_lambda = fit_oversample$lambda > 0
+# Wider right margin so the legend sits outside the plot area
+par(mar = c(5, 4, 4, 11) + 0.1)
 matplot(log(fit_oversample$lambda[positive_lambda]), t(as.matrix(fit_oversample$beta)[, positive_lambda]),
         type = "l", lty = 1, col = colors, xlab = "Log Lambda", ylab = "Coefficients")
-legend("topright", legend = predictor_names_oversample, col = colors, lty = 1, cex = 0.5, text.width = 1.2)
+legend(par("usr")[2], par("usr")[4], legend = predictor_names_oversample, col = colors, lty = 1, cex = 0.6, xpd = TRUE, bty = "n")
 
 ```
 
@@ -1286,9 +1288,10 @@ ridge_fit_oversample = glmnet(x = X_train_oversample,
 ```
 
 ```{r echo=FALSE}
+par(mar = c(5, 4, 4, 11) + 0.1)
 matplot(log(ridge_fit_oversample$lambda), t(as.matrix(ridge_fit_oversample$beta)),
         type = "l", lty = 1, col = colors, xlab = "Log Lambda", ylab = "Coefficients")
-legend("topright", legend = predictor_names_oversample, col = colors, lty = 1, cex = 0.5, text.width = 1.2)
+legend(par("usr")[2], par("usr")[4], legend = predictor_names_oversample, col = colors, lty = 1, cex = 0.6, xpd = TRUE, bty = "n")
 
 ```
 
